@@ -5,13 +5,9 @@ const STORAGE_KEY = 'voiceMemo_data';
 
 function saveToStorage() {
   const title = document.getElementById('docName').textContent.trim() || '문서 제목';
-  // 현재 페이지 데이터 + 동이름 반영
-  pageData[currentPage] = getTableRows();
-  const dn = document.getElementById('dongName');
-  if (dn) pageDongNames[currentPage] = dn.value;
-
+  syncCurrent();
   sanPageData[currentSanPage] = getSanTableData();
-  const data = { title, pageData, pageDongNames: { ...pageDongNames }, currentPage, sanPageData: { ...sanPageData }, currentSanPage };
+  const data = { title, dongs, currentDong, currentPage, sanPageData: { ...sanPageData }, currentSanPage };
   localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
 }
 
@@ -21,21 +17,7 @@ function loadFromStorage() {
   try {
     const data = JSON.parse(raw);
     if (data.title) document.getElementById('docName').textContent = data.title;
-    if (data.pageDongNames) Object.assign(pageDongNames, data.pageDongNames);
-
-    // 멀티페이지 복원
-    if (data.pageData) {
-      Object.assign(pageData, data.pageData);
-      currentPage = data.currentPage || 1;
-      restoreTabs(pageData, currentPage);
-      loadPageRows(pageData[currentPage] || []);
-      const dn = document.getElementById('dongName');
-      if (dn) dn.value = pageDongNames[currentPage] || '';
-    } else if (data.rows && data.rows.length) {
-      // 구버전 단일페이지 호환
-      pageData[1] = data.rows;
-      loadPageRows(pageData[1]);
-    }
+    restoreMemo(data);
 
     // 산출 멀티페이지 복원
     if (data.sanPageData) {
@@ -50,25 +32,82 @@ function loadFromStorage() {
   } catch {}
 }
 
-// 탭 복원 헬퍼: pageData의 키 수만큼 탭 생성
-function restoreTabs(savedPageData, savedCurrentPage) {
-  const tabs = document.querySelector('.tabs-scroll');
-  const addBtn = document.getElementById('addPageBtn');
-  const keys = Object.keys(savedPageData).map(Number).sort((a, b) => a - b);
-  // HTML에 이미 탭 1,2가 있으므로 3 이상부터 생성
-  keys.forEach(k => {
-    if (k <= 2) return;
-    const newTab = document.createElement('button');
-    newTab.className = 'tab';
-    newTab.dataset.page = k;
-    newTab.textContent = k;
-    bindTabClick(newTab);
-    tabs.insertBefore(newTab, addBtn);
+// ── 동(棟)마다 페이지 1, 2 … 를 따로 가진다 ──
+// 저장 줄 묶음 [{page, name, rows}] 을 동별로 나눈다 (동 이름이 바뀌거나 페이지 번호가 다시 작아지면 새 동)
+function groupDongs(blocks) {
+  const list = [];
+  let prev = null;
+  blocks.forEach(b => {
+    if (!prev || b.name !== prev.name || b.page <= prev.page) list.push({ name: b.name, pages: {} });
+    const pages = list[list.length - 1].pages;
+    pages[Object.keys(pages).length + 1] = b.rows;
+    prev = b;
   });
-  // 활성 탭 표시
-  document.querySelectorAll('#memoTabsScroll .tab:not(.add-tab)').forEach(t => {
-    t.classList.toggle('active', parseInt(t.dataset.page) === savedCurrentPage);
+  return list.length ? list : [newDong()];
+}
+
+function newDong() {
+  return { name: '', pages: { 1: [], 2: [] } };
+}
+
+// 화면의 현재 페이지와 동 이름을 기억한다
+function syncCurrent() {
+  if (!pageLoading) pageData[currentPage] = getTableRows();
+  const name = document.getElementById('dongName').value;
+  dongs[currentDong] = { name, pages: { ...pageData } };
+  const chip = document.querySelector(`#dongTabsScroll .tab[data-dong="${currentDong}"]`);
+  if (chip) chip.textContent = name.trim() || `동${currentDong + 1}`;
+}
+
+function renderTabs() {
+  const dongScroll = document.getElementById('dongTabsScroll');
+  const addDong = document.getElementById('addDongBtn');
+  dongScroll.querySelectorAll('.tab:not(.add-tab)').forEach(t => t.remove());
+  dongs.forEach((d, i) => {
+    const tab = document.createElement('button');
+    tab.className = 'tab' + (i === currentDong ? ' active' : '');
+    tab.dataset.dong = i;
+    tab.textContent = d.name.trim() || `동${i + 1}`;
+    tab.addEventListener('click', () => { if (i !== currentDong) { syncCurrent(); showDong(i, 1); } });
+    dongScroll.insertBefore(tab, addDong);
   });
+  const scroll = document.getElementById('memoTabsScroll');
+  const addPage = document.getElementById('addPageBtn');
+  memoTabs().forEach(t => t.remove());
+  Object.keys(pageData).map(Number).sort((a, b) => a - b).forEach(n => {
+    const tab = document.createElement('button');
+    tab.className = 'tab' + (n === currentPage ? ' active' : '');
+    tab.dataset.page = n;
+    tab.textContent = n;
+    bindTabClick(tab);
+    scroll.insertBefore(tab, addPage);
+  });
+  dongScroll.querySelector('.tab.active')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+}
+
+// i번째 동의 page 쪽을 화면에 연다 (바꾸기 전에 syncCurrent 를 먼저 부를 것)
+async function showDong(i, page) {
+  currentDong = i;
+  Object.keys(pageData).forEach(k => delete pageData[k]);
+  Object.assign(pageData, dongs[i].pages);
+  currentPage = pageData[page] ? page : 1;
+  document.getElementById('dongName').value = dongs[i].name;
+  renderTabs();
+  await loadPageRows(pageData[currentPage] || []);
+}
+
+// 자동저장 자료 복원 (동 구분이 없던 예전 자료도 읽는다)
+async function restoreMemo(data) {
+  let list = data.dongs;
+  if (!list) {
+    const names = data.pageDongNames || {};
+    const old = data.pageData || (data.rows && data.rows.length ? { 1: data.rows } : null);
+    if (!old) return;
+    list = groupDongs(Object.keys(old).map(Number).sort((a, b) => a - b)
+      .map(n => ({ page: n, name: (names[n] || '').trim(), rows: old[n] })));
+  }
+  dongs.splice(0, dongs.length, ...list);
+  await showDong(Math.min(data.currentDong || 0, dongs.length - 1), data.currentPage || 1);
 }
 
 function restoreSanTabs(savedSanPageData, savedCurrentSanPage) {
@@ -95,20 +134,7 @@ async function restoreOnLoad() {
     const saved = await idbGet('data', 'autosave');
     if (saved) {
       document.getElementById('docName').textContent = saved.title || '문서 제목';
-      if (saved.pageDongNames) Object.assign(pageDongNames, saved.pageDongNames);
-      // 메모 페이지 복원
-      if (saved.pageData) {
-        Object.assign(pageData, saved.pageData);
-        currentPage = saved.currentPage || 1;
-        restoreTabs(pageData, currentPage);
-        await loadPageRows(pageData[currentPage] || []);
-        const dn = document.getElementById('dongName');
-        if (dn) dn.value = pageDongNames[currentPage] || '';
-      } else if (saved.rows && saved.rows.length) {
-        pageData[1] = saved.rows;
-        currentPage = 1;
-        await loadPageRows(pageData[1]);
-      }
+      await restoreMemo(saved);
       // 산출 멀티페이지 복원
       if (saved.sanPageData) {
         Object.assign(sanPageData, saved.sanPageData);
@@ -237,11 +263,9 @@ async function idbClear(store) {
 async function autoSaveToDevice() {
   try {
     const title = document.getElementById('docName').textContent.trim() || '자동저장중';
-    pageData[currentPage] = getTableRows();
-    const dn = document.getElementById('dongName');
-    if (dn) pageDongNames[currentPage] = dn.value;
+    syncCurrent();
     sanPageData[currentSanPage] = getSanTableData();
-    await idbSet('data', 'autosave', { title, pageData: { ...pageData }, pageDongNames: { ...pageDongNames }, currentPage, sanPageData: { ...sanPageData }, currentSanPage, savedAt: Date.now() });
+    await idbSet('data', 'autosave', { title, dongs, currentDong, currentPage, sanPageData: { ...sanPageData }, currentSanPage, savedAt: Date.now() });
   } catch (e) {
     console.error('IndexedDB 저장 실패:', e);
   }
@@ -292,16 +316,9 @@ function showToast(msg, type = 'info') {
 async function resetAllData() {
   document.getElementById('docName').textContent = '문서 제목';
 
-  // 메모 페이지 초기화 (1,2만 남기기)
-  Object.keys(pageData).forEach(k => delete pageData[k]);
-  currentPage = 1;
-  document.querySelectorAll('#memoTabsScroll .tab:not(.add-tab)').forEach(tab => {
-    if (parseInt(tab.dataset.page) > 2) tab.remove();
-  });
-  document.querySelectorAll('#memoTabsScroll .tab:not(.add-tab)').forEach(t => {
-    t.classList.toggle('active', parseInt(t.dataset.page) === 1);
-  });
-  await loadPageRows([]);
+  // 메모 초기화: 동 하나에 페이지 1, 2
+  dongs.splice(0, dongs.length, newDong());
+  await showDong(0, 1);
 
   // 산출 페이지 초기화 (1,2만 남기기)
   Object.keys(sanPageData).forEach(k => delete sanPageData[k]);
@@ -322,10 +339,6 @@ async function resetAllData() {
     t.classList.toggle('active', parseInt(t.dataset.scPage) === 1);
   });
   loadSanPageData(null);
-
-  Object.keys(pageDongNames).forEach(k => delete pageDongNames[k]);
-  const dnEl = document.getElementById('dongName');
-  if (dnEl) dnEl.value = '';
 
   const keysToRemove = [];
   for (let i = 0; i < localStorage.length; i++) {
@@ -369,6 +382,10 @@ document.getElementById('fileInput').addEventListener('change', async (e) => {
   if (!file) return;
   e.target.value = '';
 
+  syncCurrent();
+  const hasContent = dongs.some(d => Object.values(d.pages).some(rows => rows.some(row => row.some(c => String(c).trim()))));
+  if (hasContent && !confirm('지금 내용을 지우고 불러올까요?')) return;
+
   try {
     if (file.name.endsWith('.zip')) {
       // ── ZIP 불러오기 ──
@@ -404,12 +421,16 @@ document.getElementById('fileInput').addEventListener('change', async (e) => {
       // txt 파일 찾아 복원
       let txtContent = null;
       for (const [path, zipFile] of Object.entries(zip.files)) {
-        if (path.endsWith('.txt') && !zipFile.dir) {
+        if (path.endsWith('.txt') && !zipFile.dir && !path.split('/').pop().startsWith('산출')) {
           txtContent = await zipFile.async('string');
           break;
         }
       }
-      if (txtContent) await loadTxtContent(txtContent);
+      if (txtContent) {
+        await loadTxtContent(txtContent);
+        const san = Object.values(zip.files).find(f => !f.dir && f.name.endsWith('.html') && f.name.split('/').pop().startsWith('산출'));
+        loadSanFromHtml(san ? await san.async('string') : '');
+      }
       showToast(`✅ 불러오기 완료 (사진 ${Object.keys(photoMap).length}장)`);
 
     } else {
@@ -427,29 +448,44 @@ document.getElementById('fileInput').addEventListener('change', async (e) => {
 });
 
 async function loadTxtContent(text) {
-  const lines = text.split('\n');
+  const lines = text.replace(/^\uFEFF/, '').split('\n').map(l => l.replace(/\r$/, ''));
   const title = lines[0].replace('제목:', '').trim();
   if (title) document.getElementById('docName').textContent = title;
-  const tbody = document.getElementById('tableBody');
-  tbody.innerHTML = '';
-  for (const line of lines.slice(2)) {
+
+  const blocks = [];
+  let block = null;
+  const open = page => { block = { page, name: '', rows: [] }; blocks.push(block); };
+  for (const line of lines.slice(1)) {
+    const tabbed = line.includes('\t');
+    const head = !tabbed && line.match(/^=== (\d+)페이지 ===$/);
+    if (head) { open(Number(head[1])); continue; }
+    const dong = !tabbed && line.match(/^동:(.*)$/);
+    if (dong) { if (!block) open(1); block.name = dong[1].trim(); continue; }
     if (!line.trim()) continue;
-    const tr = document.createElement('tr');
-    const cells = [];
-    for (const cell of line.split('\t')) {
-      if (cell.startsWith('__IMG__')) {
-        const id = cell.replace('__IMG__', '');
-        const img = await getImage(id);
-        cells.push(`<td contenteditable="false" style="text-align:center">${makeCellImg(id, img.src, img.name)}</td>`);
-      } else {
-        cells.push(`<td contenteditable="true" inputmode="text" autocorrect="on" autocapitalize="sentences" spellcheck="true">${cell}</td>`);
-      }
-    }
-    tr.innerHTML = cells.join('');
-    tbody.appendChild(tr);
+    if (!block) open(1);
+    block.rows.push(line.split('\t'));
   }
-  bindImgClick();
+
+  // 이전 문서를 비우고 동별로 다시 만든다
+  dongs.splice(0, dongs.length, ...groupDongs(blocks));
+  await showDong(0, 1);
   saveToStorage();
+}
+
+// ZIP 안의 산출 HTML에서 산출 표를 되살린다 (없으면 비운다)
+function loadSanFromHtml(html) {
+  Object.keys(sanPageData).forEach(k => delete sanPageData[k]);
+  document.querySelectorAll('#sanTabsScroll .sc-tab').forEach(t => { if (Number(t.dataset.scPage) > 1) t.remove(); });
+  const tables = html ? [...new DOMParser().parseFromString(html, 'text/html').querySelectorAll('table')] : [];
+  tables.forEach((table, i) => {
+    sanPageData[i + 1] = {
+      headers: [...table.querySelectorAll('thead th')].map(th => th.textContent),
+      rows: [...table.querySelectorAll('tbody tr')].map(tr => [...tr.cells].map(td => td.textContent)),
+    };
+  });
+  currentSanPage = 1;
+  restoreSanTabs(sanPageData, 1);
+  loadSanPageData(sanPageData[1]);
 }
 
 // ════════════════════════════════════
@@ -458,12 +494,15 @@ async function loadTxtContent(text) {
 function buildTxtContent() {
   const title = document.getElementById('docName').textContent.trim() || '문서 제목';
   // 현재 페이지 반영
-  pageData[currentPage] = getTableRows();
+  syncCurrent();
   const lines = [`제목:${title}`, ''];
-  const pageNums = Object.keys(pageData).map(Number).sort((a, b) => a - b);
-  pageNums.forEach(pg => {
-    if (pageNums.length > 1) lines.push(`=== ${pg}페이지 ===`);
-    (pageData[pg] || []).forEach(row => lines.push(row.join('\t')));
+  const many = dongs.length > 1 || Object.keys(dongs[0].pages).length > 1;
+  dongs.forEach(d => {
+    Object.keys(d.pages).map(Number).sort((a, b) => a - b).forEach(pg => {
+      if (many) lines.push(`=== ${pg}페이지 ===`);
+      if (d.name.trim()) lines.push(`동:${d.name.trim()}`);
+      (d.pages[pg] || []).forEach(row => lines.push(row.join('\t')));
+    });
   });
   return { title, text: lines.join('\n') };
 }
@@ -510,11 +549,9 @@ async function doSaveToDevice(customName) {
   document.querySelectorAll('.cell-photo-icon').forEach(el => addPhotoId(el.dataset.imgId));
 
   // 다른 페이지 pageData에서 수집 (__IMG__id 형식)
-  Object.values(pageData).forEach(rows => {
+  dongs.flatMap(d => Object.values(d.pages)).forEach(rows => {
     rows.forEach(row => row.forEach(cell => {
-      if (typeof cell === 'string' && cell.startsWith('__IMG__')) {
-        addPhotoId(cell.replace('__IMG__', ''));
-      }
+      for (const m of String(cell).matchAll(/__IMG__([A-Za-z0-9_]+)/g)) addPhotoId(m[1]);
     }));
   });
   if (photoIds.length > 0) {
@@ -801,56 +838,87 @@ document.getElementById('addRowBtn').addEventListener('click', () => {
   scheduleAutoSave();
 });
 
-// ── 페이지 삭제 ──
+// ── 페이지 삭제 (현재 동 안에서만) ──
 document.getElementById('delPageBtn').addEventListener('click', async () => {
-  const allTabs = memoTabs();
-  if (allTabs.length <= 1) {
+  if (memoTabs().length <= 1) {
     showToast('마지막 페이지는 삭제할 수 없습니다.', 'error');
     return;
   }
-
-  const deletedPage = currentPage;
-  const activeTab = document.querySelector(`#memoTabsScroll .tab[data-page="${deletedPage}"]`);
-  if (activeTab) activeTab.remove();
-  delete pageData[deletedPage];
-
-  const remaining = memoTabs().sort((a, b) => parseInt(a.dataset.page) - parseInt(b.dataset.page));
-  const newPageData = {};
-  remaining.forEach((tab, i) => {
-    const oldNum = parseInt(tab.dataset.page);
-    const newNum = i + 1;
-    if (pageData[oldNum]) newPageData[newNum] = pageData[oldNum];
-    tab.dataset.page = newNum;
-    tab.textContent = newNum;
-  });
-  Object.keys(pageData).forEach(k => delete pageData[k]);
-  Object.assign(pageData, newPageData);
-
-  currentPage = Math.min(deletedPage, remaining.length);
-  remaining.forEach(tab => {
-    tab.classList.toggle('active', parseInt(tab.dataset.page) === currentPage);
-  });
-  await loadPageRows(pageData[currentPage] || []);
+  syncCurrent();
+  const deleted = currentPage;
+  const rest = Object.keys(pageData).map(Number).sort((a, b) => a - b).filter(n => n !== deleted).map(n => pageData[n]);
+  dongs[currentDong].pages = Object.fromEntries(rest.map((rows, i) => [i + 1, rows]));
+  await showDong(currentDong, Math.min(deleted, rest.length));
   scheduleAutoSave();
-  showToast(`${deletedPage}페이지 삭제됨`);
+  showToast(`${deleted}페이지 삭제됨`);
+});
+
+// ── 동 추가: 새 페이지 1, 2 가 생긴다 ──
+document.getElementById('addDongBtn').addEventListener('click', async () => {
+  syncCurrent();
+  dongs.push(newDong());
+  await showDong(dongs.length - 1, 1);
+  document.getElementById('dongName').focus();
+  scheduleAutoSave();
+});
+
+// ── 동 삭제 ──
+document.getElementById('delDongBtn').addEventListener('click', async () => {
+  if (dongs.length <= 1) {
+    showToast('마지막 동은 삭제할 수 없습니다.', 'error');
+    return;
+  }
+  syncCurrent();
+  const label = dongs[currentDong].name.trim() || `동${currentDong + 1}`;
+  if (!confirm(`「${label}」의 모든 페이지를 삭제할까요?`)) return;
+  dongs.splice(currentDong, 1);
+  await showDong(Math.min(currentDong, dongs.length - 1), 1);
+  scheduleAutoSave();
 });
 
 // ════════════════════════════════════
 // 페이지 탭 (멀티페이지)
 // ════════════════════════════════════
 let currentPage = 1;
-const pageData = {}; // { pageNum: rows[] }
-const pageDongNames = {}; // { pageNum: "동이름" }
+const pageData = { 1: [], 2: [] }; // 현재 동의 { pageNum: rows[] }
+const dongs = [{ name: '', pages: { 1: [], 2: [] } }]; // [{ name, pages }]
+let currentDong = 0;
+let pageLoading = false; // 표를 그리는 동안에는 화면을 저장하지 않는다
+
+const CELL_ATTR = 'contenteditable="true" inputmode="text" autocorrect="on" autocapitalize="sentences" spellcheck="true"';
+
+function esc(s) {
+  return String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+
+// 칸 하나의 저장값: 글 사이에 사진을 __IMG__id 로 적는다 (사진이 여러 장이어도 모두 남는다)
+function cellValue(td) {
+  const parts = [];
+  const walk = node => node.childNodes.forEach(c => {
+    if (c.nodeType === 3) parts.push(c.textContent);
+    else if (c.classList && c.classList.contains('cell-photo-icon')) parts.push(' __IMG__' + c.dataset.imgId + ' ');
+    else walk(c);
+  });
+  walk(td);
+  const text = parts.join('').replace(/[\t\r\n]+/g, ' ');
+  return td.querySelector('.cell-photo-icon') ? text.replace(/ {2,}/g, ' ').trim() : text;
+}
+
+async function cellHtml(value) {
+  const pieces = String(value).split(/__IMG__([A-Za-z0-9_]+)/); // 홀수 번째가 사진 id
+  let html = '';
+  for (let i = 0; i < pieces.length; i++) {
+    if (i % 2 === 0) { html += esc(pieces[i]); continue; }
+    const { src, name } = await getImage(pieces[i]);
+    html += makeCellImg(pieces[i], src, name || '사진');
+  }
+  return `<td ${CELL_ATTR}${pieces.length > 1 ? ' style="text-align:center"' : ''}>${html}</td>`;
+}
 
 function getTableRows() {
   const rows = [];
   document.querySelectorAll('#tableBody tr').forEach(tr => {
-    const cells = [...tr.querySelectorAll('td')].map(td => {
-      const img = td.querySelector('.cell-photo-icon');
-      if (img) return '__IMG__' + img.dataset.imgId;
-      return td.textContent;
-    });
-    rows.push(cells);
+    rows.push([...tr.querySelectorAll('td')].map(cellValue));
   });
   return rows;
 }
@@ -868,34 +936,27 @@ async function loadPageRows(rows) {
     ).join('');
     return;
   }
-  tbody.innerHTML = '';
-  for (const row of rows) {
-    const tr = document.createElement('tr');
-    const cells = [];
-    for (const cell of row) {
-      if (typeof cell === 'string' && cell.startsWith('__IMG__')) {
-        const id = cell.replace('__IMG__', '');
-        const { src, name } = await getImage(id);
-        cells.push(`<td contenteditable="false" style="text-align:center">${makeCellImg(id, src, name || '사진')}</td>`);
-      } else {
-        cells.push(`<td contenteditable="true" inputmode="text" autocorrect="on" autocapitalize="sentences" spellcheck="true">${cell}</td>`);
-      }
+  pageLoading = true;
+  try {
+    const trs = [];
+    for (const row of rows) {
+      const tr = document.createElement('tr');
+      const cells = [];
+      for (const cell of row) cells.push(await cellHtml(cell));
+      tr.innerHTML = cells.join('');
+      trs.push(tr);
     }
-    tr.innerHTML = cells.join('');
-    tbody.appendChild(tr);
+    tbody.replaceChildren(...trs);
+  } finally {
+    pageLoading = false;
   }
   bindImgClick();
 }
 
 function switchToPage(pageNum) {
-  // 현재 페이지 데이터 + 동이름 저장
-  pageData[currentPage] = getTableRows();
-  const dn = document.getElementById('dongName');
-  if (dn) pageDongNames[currentPage] = dn.value;
+  syncCurrent();
   currentPage = pageNum;
-  // 새 페이지 데이터 + 동이름 로드
   loadPageRows(pageData[currentPage] || []);
-  if (dn) dn.value = pageDongNames[currentPage] || '';
   scheduleAutoSave();
 }
 
@@ -919,6 +980,7 @@ document.getElementById('addPageBtn').addEventListener('click', () => {
   const scroll = document.getElementById('memoTabsScroll');
   const addBtn = document.getElementById('addPageBtn');
   const count = memoTabs().length + 1;
+  pageData[count] = [];
   const newTab = document.createElement('button');
   newTab.className = 'tab';
   newTab.dataset.page = count;
@@ -983,8 +1045,12 @@ function insertTextToCell(text) {
   }
 
   // contenteditable (cell 또는 docName)
-  const current = target.textContent;
-  target.textContent = current ? current + ' ' + text : text;
+  if (target.querySelector('.cell-photo-icon')) {
+    target.appendChild(document.createTextNode(' ' + text)); // 글만 덧붙여 사진을 남긴다
+  } else {
+    const current = target.textContent;
+    target.textContent = current ? current + ' ' + text : text;
+  }
   const range = document.createRange();
   const sel = window.getSelection();
   range.selectNodeContents(target);
@@ -1037,7 +1103,7 @@ function showRecordingIndicator(on) {
 // ════════════════════════════════════
 function makeCellImg(id, src, name) {
   const label = name || '사진';
-  return `<span class="cell-photo-icon" data-img-id="${id}" data-img-src="${src}" data-img-name="${label}" title="${label}">📷 <span class="photo-name">${label}</span></span>`;
+  return `<span class="cell-photo-icon" contenteditable="false" data-img-id="${esc(id)}" data-img-src="${esc(src)}" data-img-name="${esc(label)}" title="${esc(label)}">📷 <span class="photo-name">${esc(label)}</span></span>`;
 }
 
 function bindImgClick() {
@@ -1188,7 +1254,7 @@ function loadSanPageData(data) {
   const colCount = headers.length;
   const headRow = document.getElementById('sanChulHeadRow');
   headRow.innerHTML = headers.map(h =>
-    `<th contenteditable="true" inputmode="text" spellcheck="false">${h}</th>`
+    `<th contenteditable="true" inputmode="text" spellcheck="false">${esc(h)}</th>`
   ).join('');
   const sanBody = document.getElementById('sanChulBody');
   const emptyRow = () =>
@@ -1200,7 +1266,7 @@ function loadSanPageData(data) {
     // 모든 행의 셀 수를 헤더에 맞춰 정규화
     sanBody.innerHTML = rows.map(row => {
       const cells = Array(colCount).fill('').map((_, i) => row[i] ?? '');
-      return `<tr>${cells.map(cell => `<td contenteditable="true" inputmode="numeric">${cell}</td>`).join('')}</tr>`;
+      return `<tr>${cells.map(cell => `<td contenteditable="true" inputmode="numeric">${esc(cell)}</td>`).join('')}</tr>`;
     }).join('');
   } else {
     sanBody.innerHTML = Array(3).fill(null).map(emptyRow).join('');
@@ -1320,6 +1386,7 @@ function setMode(sanChul) {
     sanArea.style.display        = 'flex';
     sanToolbar.style.display     = 'flex';
     pageTabsRow.style.display    = 'none';
+    document.getElementById('dongRow').style.display = 'none';
     sanPageTabsRow.style.display = 'flex';
     scBtns.forEach(b => b.style.display = 'flex');
   } else {
@@ -1327,6 +1394,7 @@ function setMode(sanChul) {
     sanArea.style.display        = 'none';
     sanToolbar.style.display     = 'none';
     pageTabsRow.style.display    = 'flex';
+    document.getElementById('dongRow').style.display = 'flex';
     sanPageTabsRow.style.display = 'none';
     scBtns.forEach(b => b.style.display = 'none');
   }

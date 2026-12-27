@@ -638,13 +638,28 @@ async function readZip(file) {
 
 // ── 텍스트 파싱 ──────────────────────────────────────────────
 function parseTxt(txt) {
-  var title = '', rows = [];
+  var title = '', rows = [], dong = '';
   txt.split('\n').forEach(function(raw) {
-    var line = raw.trim();
-    if (!line) return;
-    if (line.startsWith('제목:')) { title = line.slice(3).trim(); return; }
+    var line = raw.replace(/\r$/, '').replace(/^\uFEFF/, '');
+    if (!line.trim()) return;
+    if (line.indexOf('\t') < 0) {   // 탭이 없는 줄: 제목, 페이지, 동 이름
+      var head = line.trim();
+      if (head.startsWith('제목:')) { title = head.slice(3).trim(); return; }
+      if (/^=== \d+페이지 ===$/.test(head)) { dong = ''; return; }
+      if (head.startsWith('동:')) { dong = head.slice(2).trim(); return; }
+    }
+    // 앞의 빈 칸(층)을 지우지 않는다
     var parts = line.split('\t').map(function(p){ return p.trim(); });
-    if (parts.some(function(p){ return p; })) rows.push(parts);
+    if (!parts.some(function(p){ return p; })) return;
+    var photos = parts.join(' ').match(/__IMG__[A-Za-z0-9_]+/g);
+    if (photos) {   // 사진은 사진 칸으로, 사진 칸에 함께 적은 글은 점검내역으로
+      parts = parts.map(function(p){ return p.replace(/__IMG__[A-Za-z0-9_]+/g, '').replace(/ {2,}/g, ' ').trim(); });
+      while (parts.length < 4) parts.push('');
+      parts[2] = (parts[2] + ' ' + parts[3]).trim();
+      parts[3] = photos.join(' ');
+    }
+    if (dong) parts[1] = (dong + ' ' + (parts[1] || '')).trim();
+    rows.push(parts);
   });
   return { title: title, rows: rows };
 }
@@ -1034,10 +1049,14 @@ async function convertAll() {
         sanchulName = res.extraTxts[0].name.replace(/\.txt$/i, '.pdf');
       }
 
+      setProgress(80, file.name + ' — 1차 지적서 HWP 만드는 중...');
+      var hwp = await makeHwp(file);
+
       setProgress(87, file.name + ' — ZIP 패키징 중...');
       var oz = new JSZip();
       oz.file(base + '_사진포함.pdf', pdfWith);
       oz.file(base + '_번호만.pdf',   pdfNo);
+      if (hwp.hwp) oz.file(hwp.file, hwp.hwp, { base64: true });
       if (sanchulPdf) oz.file(sanchulName, sanchulPdf);
       // 결과물만: 사진 폴더만 포함 (원본 html/txt 제외)
       useImgs.forEach(function(img){ oz.file(img.name, img.data); });
@@ -1053,6 +1072,7 @@ async function convertAll() {
                   lbStart:lbStart, zipName:zipName,
                   pdfWith:base+'_사진포함.pdf', pdfNo:base+'_번호만.pdf',
                   pdfSan: sanchulName });
+      document.getElementById('results').lastElementChild.appendChild(hwpNote(hwp));
 
     } catch(e) {
       addResult({ ok:false, name:file.name, err:e.toString() });
@@ -1062,6 +1082,31 @@ async function convertAll() {
 
   setProgress(100, '완료!');
   document.getElementById('cvt-btn').disabled = false;
+}
+
+// ── 1차 지적서 HWP: 이 PC에서 지적서 서버(memo.py)로 열었을 때만 만들어진다 ──
+async function makeHwp(file) {
+  var res;
+  try { res = await fetch('../hwp?name=' + encodeURIComponent(file.name), { method: 'POST', body: file }); }
+  catch (e) { return { note: 'HWP는 PC의 지적서 서버에 연결되어야 만들어집니다.' }; }
+  if ((res.headers.get('Content-Type') || '').indexOf('application/json') < 0)
+    return { note: 'HWP는 PC의 지적서 서버로 열었을 때만 만들어집니다.' };
+  var d = await res.json();
+  if (!res.ok) return { note: 'HWP를 만들지 못했습니다: ' + d.error };
+  return d;
+}
+
+function hwpNote(h) {
+  var box = document.createElement('div');
+  box.style.cssText = 'font-size:12px;margin-top:8px;white-space:pre-line;color:' + (h.hwp ? '#2e7d32' : '#c62828');
+  if (!h.hwp) { box.textContent = '⚠ ' + h.note; return box; }
+  var lines = ['📝 ' + h.file + ' 도 ZIP에 담았습니다 (지적 ' + h.count + '줄, 하단 「정비요함」)'];
+  if (h.unknown.length) lines.push('⚠ 오타 확인 필요 ' + h.unknown.length + '줄 (표에 넣지 않고 HWP 아래에 적음): ' + h.unknown.join(' / '));
+  if (h.refs.length) lines.push('수신기 참고 ' + h.refs.length + '줄 (표에서 제외): ' + h.refs.join(' / '));
+  if (h.skipped.length) lines.push('점검내용이 없어 뺀 줄: ' + h.skipped.join(' / '));
+  if (h.fixes.length) lines.push('고친 말: ' + h.fixes.join(' / '));
+  box.textContent = lines.join('\n');
+  return box;
 }
 
 // ── 결과 카드 ────────────────────────────────────────────────

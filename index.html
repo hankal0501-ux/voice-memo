@@ -34,6 +34,16 @@
     </div>
 
     <!-- 메모 페이지 탭 -->
+    <!-- 동 줄: 동 이름 + 동 선택/추가 -->
+    <div class="page-tabs dong-row" id="dongRow">
+      <input type="text" id="dongName" class="dong-name-input" placeholder="동 이름" inputmode="text" />
+      <div class="tabs-scroll" id="dongTabsScroll">
+        <button class="tab active" data-dong="0">동1</button>
+        <button class="tab add-tab" id="addDongBtn" title="동 추가">＋동</button>
+      </div>
+      <button class="del-page-icon-btn" id="delDongBtn" title="동 삭제">🗑</button>
+    </div>
+
     <div class="page-tabs" id="pageTabsRow">
       <div class="tabs-scroll" id="memoTabsScroll">
         <button class="tab active" data-page="1">1</button>
@@ -61,10 +71,6 @@
 
     <!-- 메모 영역 -->
     <div class="memo-area">
-      <div class="dong-name-wrap">
-        <label>동 이름:</label>
-        <input type="text" id="dongName" class="dong-name-input" placeholder="동 이름 입력" inputmode="text" />
-      </div>
       <div class="table-wrapper">
         <table class="memo-table" id="memoTable">
           <thead>
@@ -140,7 +146,7 @@
     <div class="bottom-toolbar">
       <button class="tool-btn" id="photoBtn" title="사진 삽입">📷</button>
       <button class="record-btn" id="recordBtn2" title="음성입력" onclick="document.getElementById('recordBtn').click()">🎤</button>
-      <span style="font-size:9px;color:#c7c7cc;">ver.112</span>
+      <span style="font-size:9px;color:#c7c7cc;">ver.114</span>
       <button class="tool-btn sc-num-btn" id="scPlus" style="display:none">＋</button>
       <button class="tool-btn sc-num-btn" id="scMinus" style="display:none">－</button>
       <a class="tool-btn" id="convertBtn" href="convert/" title="ZIP → PDF 변환기"

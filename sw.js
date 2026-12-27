@@ -1,4 +1,4 @@
-const CACHE = 'voice-memo-v114';
+const CACHE = 'voice-memo-v115';
 const FILES = ['/', '/index.html', '/style.css', '/app.js'];
 
 self.addEventListener('install', e => {

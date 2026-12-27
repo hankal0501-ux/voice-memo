@@ -140,7 +140,8 @@ var Hwpx = (function () {
     const used = rows.map(r => r.group);
     const groups = [...new Set([...used.filter(g => /^(공용|공통)/.test(g)), ...used])];
     const doc = documentOf(s);
-    const mark = '□작동점검, □종합점검';  // 점검 종류는 체크하지 않는다
+    let mark = '□작동점검, □종합점검';  // 일정표에 있는 종류만 체크한다
+    if (payload.check === '작동' || payload.check === '종합') mark = mark.replace('□' + payload.check, '☑' + payload.check);
     const title = suffix => {
       doc.paragraph(s.title, `소방시설등 자체점검 결과 (${mark})`);
       doc.paragraph(s.name, `대 상 명 : ${payload.name || ''}${suffix}`);

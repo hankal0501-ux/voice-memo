@@ -193,9 +193,31 @@ async function migrateImagesToIdb() {
   }
 }
 
+// ── 자동 업데이트: 새 버전이 올라오면 저장한 뒤 새로 연다 ──
+let appReady = false; // 저장해 둔 내용을 다 불러온 뒤에만 새로 연다
+
+async function checkUpdate() {
+  if (!appReady || isRecording) return;
+  try {
+    const page = await (await fetch('index.html?t=' + Date.now(), { cache: 'no-store' })).text();
+    const latest = Number((page.match(/ver\.(\d+)/) || [])[1]);
+    const mine = Number((document.getElementById('appVer').textContent.match(/\d+/) || [])[0]);
+    if (!(latest > mine) || sessionStorage.getItem('updatedTo') === String(latest)) return; // 한 버전에 한 번만
+    sessionStorage.setItem('updatedTo', latest);
+    showToast('새 버전으로 바꾸는 중...');
+    saveToStorage();
+    await autoSaveToDevice();
+    location.replace(location.pathname + '?v=' + latest);
+  } catch {} // 인터넷이 없으면 지금 버전 그대로
+}
+
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') checkUpdate(); });
+
 (async () => {
   await restoreOnLoad();
   await migrateImagesToIdb();
+  appReady = true;
+  checkUpdate();
 })();
 
 // ── 자동저장 표시 ──

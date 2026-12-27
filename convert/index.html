@@ -62,7 +62,7 @@ body{font-family:'Malgun Gothic','맑은 고딕','Apple SD Gothic Neo',sans-seri
     <button class="btn" id="cvt-btn" onclick="convertAll()" disabled>PDF 변환 시작</button>
     <div style="margin-top:12px;font-size:12px;color:#546e7a;text-align:center">
       <span id="dict-state"></span><br>
-      <label style="color:#1a3f6f;font-weight:bold;cursor:pointer">📚 사전 불러오기<input type="file" id="dict-file" accept=".json" style="display:none"></label>
+      <label id="dict-pick" style="color:#1a3f6f;font-weight:bold;cursor:pointer">📚 사전 불러오기<input type="file" id="dict-file" accept=".json" style="display:none"></label>
       <a id="dict-get" href="../dict.json" download="사전.json" style="display:none;margin-left:14px;color:#1a3f6f;font-weight:bold">⬇ 사전 내려받기</a>
     </div>
     <div class="pg" id="pg">
@@ -1146,7 +1146,13 @@ async function makeHwpx(file) {
 // ── 용어 사전: 고객 보고서에서 배운 말이라 저장소에 올리지 않고 이 기기에만 둔다 ──
 function showDict() {
   var n = Object.keys(termDict()).length;
-  document.getElementById('dict-state').textContent = n ? '용어 사전 ' + n + '개 말 저장됨' : '용어 사전 없음 (낱말 규칙만 사용)';
+  document.getElementById('dict-state').textContent = n ? '✔ 용어 사전 ' + n + '개 말 저장됨 (다시 불러올 필요 없음)' : '용어 사전 없음 (낱말 규칙만 사용)';
+  // 저장돼 있으면 불러오기는 작은 「사전 바꾸기」로만 남긴다
+  var pick = document.getElementById('dict-pick');
+  pick.firstChild.textContent = n ? '사전 바꾸기' : '📚 사전 불러오기 (한 번만)';
+  pick.style.fontWeight = n ? 'normal' : 'bold';
+  pick.style.color = n ? '#90a4ae' : '#1a3f6f';
+  if (n) document.getElementById('dict-get').style.display = 'none';
 }
 
 async function loadDict(input) {
@@ -1158,6 +1164,7 @@ async function loadDict(input) {
     var values = Object.values(data);
     if (!values.length || !values.every(function(v) { return Array.isArray(v) && v.length === 4; })) throw new Error();
     localStorage.setItem('termDict', JSON.stringify(data));
+    if (navigator.storage && navigator.storage.persist) navigator.storage.persist();  // 저장 공간이 모자라도 지워지지 않게 요청
   } catch (e) { alert('사전 파일이 아닙니다.'); }
   showDict();
 }

@@ -142,6 +142,7 @@ var Hwpx = (function () {
     const doc = documentOf(s);
     let mark = '□작동점검, □종합점검';  // 일정표에 있는 종류만 체크한다
     if (payload.check === '작동' || payload.check === '종합') mark = mark.replace('□' + payload.check, '☑' + payload.check);
+    if (payload.check === '최초') mark = mark.replace('□종합점검', '☑종합점검(최초)');
     const title = suffix => {
       doc.paragraph(s.title, `소방시설등 자체점검 결과 (${mark})`);
       doc.paragraph(s.name, `대 상 명 : ${payload.name || ''}${suffix}`);

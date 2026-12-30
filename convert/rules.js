@@ -138,7 +138,10 @@ var Rules = (function () {
       }
       if (!result) { skipped.push(where); return; }
       floor = fix(floor, fixes); place = fix(place, fixes); result = fix(result, fixes);
-      const [kind, law] = infer(dict, place, result);
+      let [kind, law] = infer(dict, place, result);
+      // 피난시설·방화구획 주위 적치물은 소방시설법 제16조 (rules.py 와 같다)
+      const [thing, escape, article] = D.obstacle;
+      if (new RegExp(thing).test(result) && new RegExp(escape).test(place + ' ' + result)) law = article;
       let group = dong;
       if (!group) { const b = (place + ' ' + result).match(BUILDING); if (b) group = b[0]; }
       const badP = unknownWords(place, words, memo.name), badT = unknownWords(result, words, memo.name);

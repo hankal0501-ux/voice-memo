@@ -123,7 +123,6 @@ var Hwpx = (function () {
         lines.map(tr => `<hp:tr>${tr}</hp:tr>`).join('') + '</hp:tbl><hp:t/>';
       paragraph([s.head[0], s.name[1]], '', xml);
       paragraph([s.head[0], s.name[1]]);
-      paragraph([s.head[0], s.name[1]]);
     }
 
     async function save() {
@@ -153,17 +152,26 @@ var Hwpx = (function () {
     let mark = '□작동점검, □종합점검';  // 일정표에 있는 종류만 체크한다
     if (payload.check === '작동' || payload.check === '종합') mark = mark.replace('□' + payload.check, '☑' + payload.check);
     if (payload.check === '최초') mark = mark.replace('□종합점검', '☑종합점검(최초)');
-    const title = suffix => {
-      doc.paragraph(s.title, `소방시설등 자체점검 결과 (${mark})`);
+    const title = (suffix, head = true) => {   // 「점검 결과」 제목은 맨 위에 한 번만
+      if (head) doc.paragraph(s.title, `소방시설등 자체점검 결과 (${mark})`);
       doc.paragraph(s.name, `대 상 명 : ${payload.name || ''}${suffix}`);
     };
     if (!groups.length) {
       title('');
     } else {
       for (const group of groups) {
-        title(group ? ` (${group})` : '');
+        title(group ? ` (${group})` : '', group === groups[0]);
         doc.table(rows.filter(r => r.group === group));
       }
+    }
+    doc.paragraph(s.footer, `※ 상기내역 ${payload.footer || '정비요함'}`);
+    const doubt = rows.filter(r => r.doubt && r.doubt.length);
+    if (doubt.length) {   // 당구장표 아래 파란색
+      doc.paragraph(s.blueLeft, '※ 점검요함');
+      doubt.forEach(r => {
+        const where = String(r.place || '').startsWith(r.floor || '') ? r.place : [r.floor, r.place].filter(Boolean).join(' ');
+        doc.paragraph(s.blueLeft, `  - ${where} : ${r.result} (「${r.doubt.join(', ')}」 확인)`);
+      });
     }
     if (payload.unknown && payload.unknown.length) {
       doc.paragraph(s.unknownHead, '※ 오타 확인 필요');
@@ -177,16 +185,6 @@ var Hwpx = (function () {
       doc.paragraph(s.unknownHead, `※ ${head}`);
       items.forEach(line => doc.paragraph(s.unknown, `  - ${line}`));
       doc.paragraph(s.unknown);
-    }
-    doc.paragraph(s.footer, `※ 상기내역 ${payload.footer || '정비요함'}`);
-    doc.paragraph(s.footer);
-    const doubt = rows.filter(r => r.doubt && r.doubt.length);
-    if (doubt.length) {   // 당구장표 아래 파란색
-      doc.paragraph(s.blueLeft, '※ 점검요함');
-      doubt.forEach(r => {
-        const where = String(r.place || '').startsWith(r.floor || '') ? r.place : [r.floor, r.place].filter(Boolean).join(' ');
-        doc.paragraph(s.blueLeft, `  - ${where} : ${r.result} (「${r.doubt.join(', ')}」 확인)`);
-      });
     }
     return doc.save();
   }

@@ -7,6 +7,30 @@ var Rules = (function () {
   const FAULT = new RegExp(D.fault);
   const BUILDING = /(?<![0-9])\d{2,4}동(?![가-힣])|사무동|공장동|복지동|기숙사동|관리동|생산동|창고동|지하주차장|커뮤니티\s*센터/;
 
+  const HEADING = new RegExp('^(?:' + D.heading + ')$');
+  const TAILS = D.tails;
+
+  // 아는 말인가: 조사를 떼거나 아는 말 여러 개로 나뉘면 아는 말 (wordcheck.py 와 같다)
+  function plain(word, words) {
+    const single = c => D.single.includes(c);
+    if (word.length === 1) return single(word);
+    const stems = [word, ...TAILS.filter(t => word.endsWith(t) && word.length > t.length).map(t => word.slice(0, -t.length))];
+    return stems.some(stem => {
+      const ok = [true];
+      for (let end = 1; end <= stem.length; end++)
+        ok[end] = ok.some((yes, start) => yes && start < end &&
+          (end - start > 1 ? words.has(stem.slice(start, end)) : single(stem[start])));
+      return ok[stem.length];
+    });
+  }
+
+  // 모르는 말 목록. PC에서 낱말 목록을 받지 못했으면 표시하지 않는다
+  function unknownWords(text, words, extra) {
+    if (!words || !words.length) return [];
+    const all = new Set(words.concat(extra.match(/[가-힣]+/g) || []));
+    return [...new Set((text || '').match(/[가-힣]+/g) || [])].filter(w => !plain(w, all));
+  }
+
   const squash = s => String(s || '').split(/\s+/).filter(Boolean).join(' ');
 
   function readTxt(text) {
@@ -87,15 +111,23 @@ var Rules = (function () {
     return [kind, law];
   }
 
-  function read(text, dict) {
+  function read(text, dict, words) {
     const memo = readTxt(text);
     const rows = [], fixes = [], skipped = [], refs = [], notes = [];
+    let current = '';   // 건물 제목 줄(「기숙사」「공장동」) 아래는 그 건물의 지적
+    const buildings = [];
     memo.rows.forEach((raw, index) => {
-      const dong = memo.dongs[index];
+      const dong = memo.dongs[index] || current;
       const cells = raw.map(c => squash(c).replace(/__IMG__\d+(?:_\d+)?/g, ' ')).map(squash);
       if (cells[0] === '층') return;
       let floor = cells[0], place = cells[1], result = cells[2];
       const photo = raw.slice(3).join(' ').match(/사진_\d+\.[A-Za-z0-9]+/);
+      const heading = !result && !photo && [floor, place].filter(Boolean).join(' ').match(HEADING);
+      if (heading) {
+        current = squash(heading[1]);
+        if (!buildings.includes(current)) buildings.push(current);
+        return;
+      }
       if (/^\d+$/.test(floor)) floor += '층';
       const where = [dong, floor, place].join(' ').trim();
       const extra = squash(cells.slice(3).join(' ').replace(/사진_\d+\.[A-Za-z0-9]+/g, ' '));
@@ -109,10 +141,12 @@ var Rules = (function () {
       const [kind, law] = infer(dict, place, result);
       let group = dong;
       if (!group) { const b = (place + ' ' + result).match(BUILDING); if (b) group = b[0]; }
-      rows.push({ kind, floor, place, result, law, group });
+      const badP = unknownWords(place, words, memo.name), badT = unknownWords(result, words, memo.name);
+      rows.push({ kind, floor, place, result, law, group, badP: badP.length > 0, badT: badT.length > 0,
+                  doubt: [...new Set(badP.concat(badT))] });
     });
     rows.sort((a, b) => D.order.indexOf(a.kind) - D.order.indexOf(b.kind) || floorNo(a.floor) - floorNo(b.floor));
-    return { name: memo.name, rows, fixes, skipped, refs, notes };
+    return { name: memo.name, rows, fixes, skipped, refs, notes, buildings };
   }
 
   return { read };

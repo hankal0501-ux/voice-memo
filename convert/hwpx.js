@@ -46,6 +46,15 @@ var Hwpx = (function () {
     const last = fills[fills.length - 1];
     s.header = header.replace(last, () => last + made)
       .replace(/(<hh:borderFills itemCnt=")\d+/, (all, head) => head + (fills.length + 16));
+    // 「점검요함」용 파란 글자 모양: 표 글자와 같은 모양에 색만 바꿔 하나 덧붙인다
+    const chars = s.header.match(/<hh:charPr id=[\s\S]*?<\/hh:charPr>/g);
+    const base = chars.find(c => c.startsWith(`<hh:charPr id="${s.head[1]}"`));
+    const blue = String(Math.max(...chars.map(c => Number(c.match(/id="(\d+)"/)[1]))) + 1);
+    const tail = chars[chars.length - 1];
+    s.header = s.header.replace(tail, () => tail + base.replace(/id="\d+"/, `id="${blue}"`).replace(/textColor="[^"]*"/, 'textColor="#0000FF"'))
+      .replace(/(<hh:charProperties itemCnt=")\d+/, (all, head) => head + (chars.length + 1));
+    s.blue = [s.head[0], blue];
+    s.blueLeft = [s.left[0], blue];
     return s;
   }
 
@@ -93,8 +102,8 @@ var Hwpx = (function () {
       rows.forEach((r, i) => {
         let tr = kinds.has(i) ? cell(0, i + 1, kinds.get(i), high, [r.kind], s.head) : '';
         tr += cell(1, i + 1, 1, high, [r.floor], s.head);
-        tr += cell(2, i + 1, 1, high, [r.place], s.head);
-        tr += cell(3, i + 1, 1, high, [r.result], s.left);
+        tr += cell(2, i + 1, 1, high, [r.place], r.badP ? s.blue : s.head);
+        tr += cell(3, i + 1, 1, high, [r.badP || r.badT ? r.result + ' (점검요함)' : r.result], r.badP || r.badT ? s.blueLeft : s.left);
         if (laws.has(i)) {
           const law = String(r.law || '');
           tr += cell(4, i + 1, laws.get(i), high, /^\d/.test(law) ? [`NFPC ${law}`, `NFTC ${law}`] : [law], s.law);
@@ -138,7 +147,8 @@ var Hwpx = (function () {
     let rows = payload.rows.map(r => Object.assign({}, r, { group: String(r.group || '').trim() }));
     if (rows.some(r => r.group)) rows.forEach(r => { r.group = r.group || '공용부'; });
     const used = rows.map(r => r.group);
-    const groups = [...new Set([...used.filter(g => /^(공용|공통)/.test(g)), ...used])];
+    const groups = [...new Set([...(payload.order || []), ...used.filter(g => /^(공용|공통)/.test(g)), ...used])]
+      .filter(g => used.includes(g));
     const doc = documentOf(s);
     let mark = '□작동점검, □종합점검';  // 일정표에 있는 종류만 체크한다
     if (payload.check === '작동' || payload.check === '종합') mark = mark.replace('□' + payload.check, '☑' + payload.check);
@@ -170,6 +180,14 @@ var Hwpx = (function () {
     }
     doc.paragraph(s.footer, `※ 상기내역 ${payload.footer || '정비요함'}`);
     doc.paragraph(s.footer);
+    const doubt = rows.filter(r => r.doubt && r.doubt.length);
+    if (doubt.length) {   // 당구장표 아래 파란색
+      doc.paragraph(s.blueLeft, '※ 점검요함');
+      doubt.forEach(r => {
+        const where = String(r.place || '').startsWith(r.floor || '') ? r.place : [r.floor, r.place].filter(Boolean).join(' ');
+        doc.paragraph(s.blueLeft, `  - ${where} : ${r.result} (「${r.doubt.join(', ')}」 확인)`);
+      });
+    }
     return doc.save();
   }
 
